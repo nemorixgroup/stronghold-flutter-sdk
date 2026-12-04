@@ -51,20 +51,21 @@ class EscrowException extends StrongholdException {
 
 // ---- Payment-Specific Errors ----
 //
-// The codes follow the result codes documented for the Payment operation
-// and for transactions in the Stellar documentation, plus a few raised
-// by this SDK before anything is sent.
+// The codes follow the result codes documented for the Payment and Path
+// Payment operations and for transactions in the Stellar documentation,
+// plus a few raised by this SDK before anything is sent.
 
-/// Why a SHx payment failed, as reported by `ShxPayment.send`.
+/// Why a SHx payment failed, as reported by `ShxPayment.send` and by the
+/// path payment methods of `ShxPathPayment`.
 ///
 /// What a failure means for the money depends on where it happened:
 ///
-/// - [invalidAmount], [invalidDestination], [invalidMemo], [sameAccount]
-///   and [sourceNotReady] are raised before any network call: nothing
-///   was sent.
-/// - [destinationNotFound] and [destinationNoTrustline] come either from
-///   a lookup made just before submitting (nothing was sent) or from the
-///   network rejecting the transaction (none of its operations is
+/// - [invalidAmount], [invalidDestination], [invalidMemo], [sameAccount],
+///   [sourceNotReady] and [invalidAssetPair] are raised before any network
+///   call: nothing was sent.
+/// - [destinationNotFound], [destinationNoTrustline] and [noPathFound] come
+///   either from a lookup made before submitting (nothing was sent) or from
+///   the network rejecting the transaction (none of its operations is
 ///   applied, although the fee may still be charged).
 /// - [outcomeUnknown] is the only code that means the payment may have
 ///   been applied.
@@ -88,14 +89,20 @@ enum ShxPaymentErrorCode {
   /// The source account is not `ShxAccountStatus.shxReady`.
   sourceNotReady,
 
+  /// A path payment must have SHx on exactly one side: either the asset
+  /// sent or the asset received, but not both and not neither.
+  invalidAssetPair,
+
   /// The destination account does not exist on this network
   /// (`op_no_destination`).
   destinationNotFound,
 
-  /// The destination has no SHx trustline (`op_no_trust`).
+  /// The destination has no trustline for the asset it would receive
+  /// (`op_no_trust`).
   destinationNoTrustline,
 
-  /// The source does not hold enough SHx (`op_underfunded`).
+  /// The source does not hold enough SHx (`op_underfunded` in a plain
+  /// payment).
   insufficientShx,
 
   /// The source does not have enough XLM to pay the fee while keeping
@@ -105,6 +112,24 @@ enum ShxPaymentErrorCode {
   /// The destination's trustline limit would be exceeded
   /// (`op_line_full`).
   destinationLimitReached,
+
+  /// No route of offers or liquidity pools connects the two assets for
+  /// this amount: Horizon returned no path, or the network could not
+  /// complete one (`op_too_few_offers`).
+  noPathFound,
+
+  /// The best price available is worse than the limit the caller set:
+  /// the market moved, or the limit was too tight.
+  priceLimitExceeded,
+
+  /// The source has no trustline for the asset it is sending
+  /// (`op_src_no_trust`).
+  sourceNoTrustline,
+
+  /// The source does not hold enough of the asset it is sending
+  /// (`op_underfunded` in a path payment). That asset is not necessarily
+  /// SHx.
+  insufficientSendAsset,
 
   /// The network rejected the payment with a code this SDK does not map
   /// to a more specific reason; see
@@ -118,10 +143,13 @@ enum ShxPaymentErrorCode {
   outcomeUnknown,
 }
 
-/// Exception raised by `ShxPayment.send` when a SHx payment fails.
+/// Exception raised by `ShxPayment.send` and by `ShxPathPayment` when a
+/// SHx payment fails.
 ///
 /// Callers who build their own payment transactions can classify a
-/// failed submission with [ShxPaymentException.fromResultCodes].
+/// failed submission with [ShxPaymentException.fromResultCodes] (plain
+/// payments) or [ShxPaymentException.fromPathResultCodes] (path
+/// payments).
 ///
 /// Example:
 /// ```dart
@@ -179,6 +207,75 @@ class ShxPaymentException extends StrongholdException {
     } else if (operationResultCodes.contains('op_line_full')) {
       code = ShxPaymentErrorCode.destinationLimitReached;
       reason = "The payment would exceed the destination's SHx trustline limit";
+    } else {
+      code = ShxPaymentErrorCode.rejected;
+      reason = 'The network rejected the payment';
+    }
+
+    return ShxPaymentException(
+      code,
+      '$reason (transaction=$transactionResultCode, '
+      'operations=$operationResultCodes)',
+      transactionHash: transactionHash,
+      transactionResultCode: transactionResultCode,
+      operationResultCodes: operationResultCodes,
+    );
+  }
+
+  /// Builds the exception for a path payment transaction that the network
+  /// rejected, from the result codes Horizon returned.
+  ///
+  /// It takes the same inputs as [ShxPaymentException.fromResultCodes],
+  /// adds the codes a path payment can return, and reads `op_underfunded`
+  /// as a shortage of the asset being sent, which is not necessarily SHx.
+  ///
+  /// The strict send code for "below the minimum" is `op_under_dest_min`,
+  /// as a Testnet test confirmed against Horizon. The strict receive code
+  /// `op_over_source_max` is mapped to the same reason.
+  ///
+  /// See: https://developers.stellar.org/docs/data/apis/horizon/api-reference/errors/result-codes/operation-specific/path-payment-strict-send
+  factory ShxPaymentException.fromPathResultCodes({
+    required String transactionHash,
+    String? transactionResultCode,
+    List<String> operationResultCodes = const [],
+  }) {
+    final ShxPaymentErrorCode code;
+    final String reason;
+    if (transactionResultCode == 'tx_insufficient_balance') {
+      code = ShxPaymentErrorCode.insufficientXlmForFee;
+      reason =
+          'The source account does not have enough XLM to pay the fee '
+          'while keeping its minimum balance';
+    } else if (operationResultCodes.contains('op_no_destination')) {
+      code = ShxPaymentErrorCode.destinationNotFound;
+      reason = 'The destination account does not exist on this network';
+    } else if (operationResultCodes.contains('op_no_trust')) {
+      code = ShxPaymentErrorCode.destinationNoTrustline;
+      reason =
+          'The destination account has no trustline for the asset it '
+          'would receive';
+    } else if (operationResultCodes.contains('op_src_no_trust')) {
+      code = ShxPaymentErrorCode.sourceNoTrustline;
+      reason =
+          'The source account has no trustline for the asset it is '
+          'sending';
+    } else if (operationResultCodes.contains('op_underfunded')) {
+      code = ShxPaymentErrorCode.insufficientSendAsset;
+      reason =
+          'The source account does not hold enough of the asset it is '
+          'sending';
+    } else if (operationResultCodes.contains('op_line_full')) {
+      code = ShxPaymentErrorCode.destinationLimitReached;
+      reason = "The payment would exceed the destination's trustline limit";
+    } else if (operationResultCodes.contains('op_too_few_offers')) {
+      code = ShxPaymentErrorCode.noPathFound;
+      reason =
+          'No route of offers or liquidity pools could complete the '
+          'payment';
+    } else if (operationResultCodes.contains('op_under_dest_min') ||
+        operationResultCodes.contains('op_over_source_max')) {
+      code = ShxPaymentErrorCode.priceLimitExceeded;
+      reason = 'The best price available is worse than the limit set';
     } else {
       code = ShxPaymentErrorCode.rejected;
       reason = 'The network rejected the payment';
