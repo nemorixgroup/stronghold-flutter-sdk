@@ -12,6 +12,10 @@ library;
 // group uses that: it shows which failures are reported, and that none of
 // them sends anything. The last group exercises the same operation and result
 // codes with assets of its own, which Testnet can complete.
+//
+// Horizon is eventually consistent: a request can be served by an instance
+// that has not indexed the latest ledger yet. Reads that depend on something
+// this file just created (a route, a balance) are polled, not read once.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
@@ -256,195 +260,204 @@ void main() {
     });
   });
 
-  group(
-    'strict send along a route, with assets of its own, on Testnet',
-    () {
-      // A small market: the maker sells BBB for AAA at 2 BBB per AAA. The
-      // sender pays in AAA and the receiver wants BBB. Nobody sells CCC, so
-      // there is no route to it.
-      late ShxAccount issuer;
-      late ShxAccount sender;
-      late ShxAccount maker;
-      late ShxAccount receiver;
-      late Asset assetA;
-      late Asset assetB;
-      late Asset assetC;
+  group('strict send along a route, with assets of its own, on Testnet', () {
+    // A small market: the maker sells BBB for AAA at 2 BBB per AAA. The
+    // sender pays in AAA and the receiver wants BBB. Nobody sells CCC, so
+    // there is no route to it.
+    late ShxAccount issuer;
+    late ShxAccount sender;
+    late ShxAccount maker;
+    late ShxAccount receiver;
+    late Asset assetA;
+    late Asset assetB;
+    late Asset assetC;
 
-      Future<_Sent> signAndSubmit(
-        KeyPair signer,
-        List<Operation> operations,
-      ) async {
-        final account = await StellarSDK.TESTNET.accounts.account(
-          signer.accountId,
-        );
-        final builder = TransactionBuilder(account);
-        for (final operation in operations) {
-          builder.addOperation(operation);
-        }
-        final transaction = builder.build()..sign(signer, Network.TESTNET);
-        final hash = Util.bytesToHex(transaction.hash(Network.TESTNET));
-        final response = await StellarSDK.TESTNET.submitTransaction(
-          transaction,
-        );
-        return (response: response, hash: hash);
+    Future<_Sent> signAndSubmit(
+      KeyPair signer,
+      List<Operation> operations,
+    ) async {
+      final account = await StellarSDK.TESTNET.accounts.account(
+        signer.accountId,
+      );
+      final builder = TransactionBuilder(account);
+      for (final operation in operations) {
+        builder.addOperation(operation);
       }
+      final transaction = builder.build()..sign(signer, Network.TESTNET);
+      final hash = Util.bytesToHex(transaction.hash(Network.TESTNET));
+      final response = await StellarSDK.TESTNET.submitTransaction(transaction);
+      return (response: response, hash: hash);
+    }
 
-      Future<void> mustSucceed(
-        KeyPair signer,
-        List<Operation> operations,
-        String step,
-      ) async {
-        final sent = await signAndSubmit(signer, operations);
-        expect(
-          sent.response.success,
-          isTrue,
-          reason:
-              '$step failed: '
-              '${sent.response.extras?.resultCodes?.operationsResultCodes}',
-        );
-      }
+    Future<void> mustSucceed(
+      KeyPair signer,
+      List<Operation> operations,
+      String step,
+    ) async {
+      final sent = await signAndSubmit(signer, operations);
+      expect(
+        sent.response.success,
+        isTrue,
+        reason:
+            '$step failed: '
+            '${sent.response.extras?.resultCodes?.operationsResultCodes}',
+      );
+    }
 
-      // The classification the SDK would give to a failed submission.
-      ShxPaymentException classify(_Sent sent) {
-        final codes = sent.response.extras?.resultCodes;
-        return ShxPaymentException.fromPathResultCodes(
-          transactionHash: sent.hash,
-          transactionResultCode: codes?.transactionResultCode,
-          operationResultCodes:
-              codes?.operationsResultCodes?.whereType<String>().toList() ??
-              const <String>[],
-        );
-      }
+    // The classification the SDK would give to a failed submission.
+    ShxPaymentException classify(_Sent sent) {
+      final codes = sent.response.extras?.resultCodes;
+      return ShxPaymentException.fromPathResultCodes(
+        transactionHash: sent.hash,
+        transactionResultCode: codes?.transactionResultCode,
+        operationResultCodes:
+            codes?.operationsResultCodes?.whereType<String>().toList() ??
+            const <String>[],
+      );
+    }
 
-      // Asks Horizon for the route from AAA to BBB, the way quoteStrictSend
-      // does, and builds the operation along the best one.
-      Future<Operation> strictSendAlongBestRoute({
-        required String destinationMin,
-      }) async {
+    // Asks Horizon for the route from AAA to BBB, the way quoteStrictSend
+    // does. Horizon builds its routes from the offers it has indexed, which
+    // happens a little after the offer is created, and different Horizon
+    // instances can be a ledger or two apart. So the route is asked for until
+    // it shows up, instead of once.
+    Future<PathResponse> findBestRoute() async {
+      var recordsSeen = 0;
+      for (var attempt = 0; attempt < 15; attempt++) {
         final page = await StellarSDK.TESTNET.strictSendPaths
             .sourceAsset(assetA)
             .sourceAmount('10')
             .destinationAssets([assetB])
             .execute();
+        recordsSeen = page.records.length;
         final best = PaymentSupport.bestPath(page.records);
-        expect(best, isNotNull, reason: 'Horizon reported no route');
-        return ShxPathPayment.buildStrictSendOperation(
-          sendAsset: assetA,
-          sendAmount: '10',
-          destinationAccountId: receiver.accountId,
-          destinationAsset: assetB,
-          destinationMin: destinationMin,
-          path: best!.path,
-        ).build();
-      }
-
-      // Horizon indexes new offers after a short delay.
-      Future<void> waitForRoute() async {
-        for (var attempt = 0; attempt < 15; attempt++) {
-          final page = await StellarSDK.TESTNET.strictSendPaths
-              .sourceAsset(assetA)
-              .sourceAmount('10')
-              .destinationAssets([assetB])
-              .execute();
-          if (page.records.isNotEmpty) {
-            return;
-          }
-          await Future<void>.delayed(const Duration(seconds: 2));
+        if (best != null) {
+          return best;
         }
-        fail('Horizon did not report the route after 30 seconds');
+        await Future<void>.delayed(const Duration(seconds: 3));
       }
+      fail(
+        'Horizon reported no usable route after 45 seconds '
+        '($recordsSeen records in the last answer)',
+      );
+    }
 
-      setUpAll(() async {
-        issuer = await ShxWallet.fundOnTestnet(ShxWallet.createPending());
-        sender = await ShxWallet.fundOnTestnet(ShxWallet.createPending());
-        maker = await ShxWallet.fundOnTestnet(ShxWallet.createPending());
-        receiver = await ShxWallet.fundOnTestnet(ShxWallet.createPending());
-        assetA = Asset.createNonNativeAsset('AAA', issuer.accountId);
-        assetB = Asset.createNonNativeAsset('BBB', issuer.accountId);
-        assetC = Asset.createNonNativeAsset('CCC', issuer.accountId);
+    // Builds the strict send along the best route Horizon reports.
+    Future<Operation> strictSendAlongBestRoute({
+      required String destinationMin,
+    }) async {
+      final best = await findBestRoute();
+      return ShxPathPayment.buildStrictSendOperation(
+        sendAsset: assetA,
+        sendAmount: '10',
+        destinationAccountId: receiver.accountId,
+        destinationAsset: assetB,
+        destinationMin: destinationMin,
+        path: best.path,
+      ).build();
+    }
 
-        Operation trust(Asset asset) {
-          return ChangeTrustOperationBuilder(
-            asset,
-            ChangeTrustOperationBuilder.MAX_LIMIT,
-          ).build();
-        }
-
-        await mustSucceed(sender.keyPair, [trust(assetA)], 'sender trust');
-        await mustSucceed(
-          maker.keyPair,
-          [trust(assetA), trust(assetB)],
-          'maker trust',
-        );
-        await mustSucceed(
-          receiver.keyPair,
-          [trust(assetB), trust(assetC)],
-          'receiver trust',
-        );
-        await mustSucceed(issuer.keyPair, [
-          PaymentOperationBuilder(sender.accountId, assetA, '100').build(),
-          PaymentOperationBuilder(maker.accountId, assetB, '100').build(),
-        ], 'issuing');
-        await mustSucceed(maker.keyPair, [
-          ManageSellOfferOperation(assetB, assetA, '100', '0.5', '0'),
-        ], 'offer');
-        await waitForRoute();
-      });
-
-      test('completes along the route Horizon finds', () async {
-        final operation = await strictSendAlongBestRoute(destinationMin: '19');
-
-        final sent = await signAndSubmit(sender.keyPair, [operation]);
-
-        expect(
-          sent.response.success,
-          isTrue,
-          reason: 'result codes: ${classify(sent).operationResultCodes}',
-        );
+    // The receiver's BBB balance. Horizon can serve a balance from before the
+    // payment was indexed, so it is read until it shows the expected amount,
+    // and the last value seen is returned if it never does.
+    Future<String> receivedBbb(String expected) async {
+      var received = '';
+      for (var attempt = 0; attempt < 10; attempt++) {
         final account = await StellarSDK.TESTNET.accounts.account(
           receiver.accountId,
         );
-        final received = account.balances
+        received = account.balances
             .firstWhere((balance) => balance.assetCode == 'BBB')
             .balance;
-        expect(received, '20.0000000');
-      });
+        if (received == expected) {
+          return received;
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+      return received;
+    }
 
-      test('reports a price below the minimum as priceLimitExceeded', () async {
-        final operation = await strictSendAlongBestRoute(destinationMin: '25');
+    setUpAll(() async {
+      issuer = await ShxWallet.fundOnTestnet(ShxWallet.createPending());
+      sender = await ShxWallet.fundOnTestnet(ShxWallet.createPending());
+      maker = await ShxWallet.fundOnTestnet(ShxWallet.createPending());
+      receiver = await ShxWallet.fundOnTestnet(ShxWallet.createPending());
+      assetA = Asset.createNonNativeAsset('AAA', issuer.accountId);
+      assetB = Asset.createNonNativeAsset('BBB', issuer.accountId);
+      assetC = Asset.createNonNativeAsset('CCC', issuer.accountId);
 
-        final sent = await signAndSubmit(sender.keyPair, [operation]);
-        final error = classify(sent);
-
-        expect(sent.response.success, isFalse);
-        expect(
-          error.operationResultCodes,
-          contains('op_under_dest_min'),
-          reason: 'actual codes: ${error.operationResultCodes}',
-        );
-        expect(error.code, ShxPaymentErrorCode.priceLimitExceeded);
-      });
-
-      test('reports a missing route as noPathFound', () async {
-        final operation = ShxPathPayment.buildStrictSendOperation(
-          sendAsset: assetA,
-          sendAmount: '10',
-          destinationAccountId: receiver.accountId,
-          destinationAsset: assetC,
-          destinationMin: '1',
+      Operation trust(Asset asset) {
+        return ChangeTrustOperationBuilder(
+          asset,
+          ChangeTrustOperationBuilder.MAX_LIMIT,
         ).build();
+      }
 
-        final sent = await signAndSubmit(sender.keyPair, [operation]);
-        final error = classify(sent);
+      await mustSucceed(sender.keyPair, [trust(assetA)], 'sender trust');
+      await mustSucceed(maker.keyPair, [
+        trust(assetA),
+        trust(assetB),
+      ], 'maker trust');
+      await mustSucceed(receiver.keyPair, [
+        trust(assetB),
+        trust(assetC),
+      ], 'receiver trust');
+      await mustSucceed(issuer.keyPair, [
+        PaymentOperationBuilder(sender.accountId, assetA, '100').build(),
+        PaymentOperationBuilder(maker.accountId, assetB, '100').build(),
+      ], 'issuing');
+      await mustSucceed(maker.keyPair, [
+        ManageSellOfferOperation(assetB, assetA, '100', '0.5', '0'),
+      ], 'offer');
+    });
 
-        expect(sent.response.success, isFalse);
-        expect(
-          error.operationResultCodes,
-          contains('op_too_few_offers'),
-          reason: 'actual codes: ${error.operationResultCodes}',
-        );
-        expect(error.code, ShxPaymentErrorCode.noPathFound);
-      });
-    },
-  );
+    test('completes along the route Horizon finds', () async {
+      final operation = await strictSendAlongBestRoute(destinationMin: '19');
+
+      final sent = await signAndSubmit(sender.keyPair, [operation]);
+
+      expect(
+        sent.response.success,
+        isTrue,
+        reason: 'result codes: ${classify(sent).operationResultCodes}',
+      );
+      expect(await receivedBbb('20.0000000'), '20.0000000');
+    });
+
+    test('reports a price below the minimum as priceLimitExceeded', () async {
+      final operation = await strictSendAlongBestRoute(destinationMin: '25');
+
+      final sent = await signAndSubmit(sender.keyPair, [operation]);
+      final error = classify(sent);
+
+      expect(sent.response.success, isFalse);
+      expect(
+        error.operationResultCodes,
+        contains('op_under_dest_min'),
+        reason: 'actual codes: ${error.operationResultCodes}',
+      );
+      expect(error.code, ShxPaymentErrorCode.priceLimitExceeded);
+    });
+
+    test('reports a missing route as noPathFound', () async {
+      final operation = ShxPathPayment.buildStrictSendOperation(
+        sendAsset: assetA,
+        sendAmount: '10',
+        destinationAccountId: receiver.accountId,
+        destinationAsset: assetC,
+        destinationMin: '1',
+      ).build();
+
+      final sent = await signAndSubmit(sender.keyPair, [operation]);
+      final error = classify(sent);
+
+      expect(sent.response.success, isFalse);
+      expect(
+        error.operationResultCodes,
+        contains('op_too_few_offers'),
+        reason: 'actual codes: ${error.operationResultCodes}',
+      );
+      expect(error.code, ShxPaymentErrorCode.noPathFound);
+    });
+  });
 }
