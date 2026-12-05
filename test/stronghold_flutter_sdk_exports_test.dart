@@ -7,6 +7,10 @@ import 'package:stronghold_flutter_sdk/stronghold_flutter_sdk.dart';
 
 void main() {
   group('barrel re-exports from stellar_flutter_sdk', () {
+    test('exposes Asset', () {
+      expect(Asset.NATIVE, isA<Asset>());
+    });
+
     test('exposes KeyPair', () {
       expect(ShxWallet.generate(), isA<KeyPair>());
     });

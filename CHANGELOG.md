@@ -5,6 +5,100 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.0.8-dev
+
+### Added
+
+- `ShxPathPayment.quoteStrictSend()`: reads the best price to send an
+  exact amount of an asset and receive another, with SHx on one side,
+  and returns a `ShxPathQuote` (the amount and the route) without
+  sending anything
+- `ShxPathPayment.sendStrictSend()`: sends an exact amount of an asset
+  and delivers another along the best route. It requires an explicit
+  `destinationMin`, with no default; looks up the destination and the
+  route at send time; and stops with `priceLimitExceeded` before
+  submitting if the best price is already below the minimum, so no fee
+  is spent. It returns the transaction hash, and the destination
+  defaults to the source account
+- `ShxPathPayment.buildStrictSendOperation()`, for callers who assemble
+  their own transactions
+- `ShxPathQuote.minimumDestinationAmount()`: the minimum to accept after
+  a tolerance in basis points, in exact arithmetic
+- Five `ShxPaymentErrorCode` values (`invalidAssetPair`, `noPathFound`,
+  `priceLimitExceeded`, `sourceNoTrustline`, `insufficientSendAsset`)
+  and `ShxPaymentException.fromPathResultCodes()`
+- `Asset` is re-exported from the package barrel, because it appears in
+  the new signatures
+- 138 unit tests, with no network: input validation and the order it is
+  applied in, the classification of path result codes, the tolerance
+  arithmetic, the choice of the best route from results that arrive out
+  of order, and the shared helpers
+- 13 integration tests, plus one skipped: quotes and conversions on
+  Testnet, where SHx does not exist; read-only quotes on Mainnet; and a
+  real strict send on Testnet along a route Horizon finds, with assets
+  of its own
+- `example/phase2/shx_path_payment_example.dart`
+
+### Changed
+
+- The address check, the account lookups, and the exact amount
+  arithmetic that `ShxPayment` used on its own now live in internal
+  helpers shared with `ShxPathPayment`. `ShxPayment` behaves the same
+- README.md and README.es.md: the re-exports paragraph mentions
+  `Asset`, and the Quick Start covers conversions
+- `example/README.md` and the entry point comments list the new example
+
+### Design Decisions
+
+- Strict send only. The amount sent is exact and a minimum to receive
+  protects the caller; strict receive, where the recipient gets an exact
+  amount, is left for a later version
+- SHx must be on exactly one side of the pair, and both assets must be
+  XLM or issued assets. With neither side SHx it is not an SHx
+  conversion, and with both it is a plain payment (`ShxPayment.send`)
+- Quoting and sending are separate. `destinationMin` is required and has
+  no default, so the price limit is always the caller's decision; the
+  tolerance helper avoids doing that arithmetic with `double`
+- The best route is chosen explicitly, by exact amount in stroops,
+  without relying on the order in which Horizon lists the routes
+- `sendStrictSend` never retries, with the same meaning of
+  `outcomeUnknown` as `ShxPayment.send`. A conversion into the account's
+  own balance is allowed; only the same asset on both sides is not
+- The source account is not checked beforehand: a missing trustline or
+  a short balance is reported by the network as `sourceNoTrustline` or
+  `insufficientSendAsset`. The second is separate from `insufficientShx`
+  because the asset being sent is not necessarily SHx
+- Checked against the real network: Horizon answers with an empty list,
+  not an error, when an asset does not exist, so a quote on Testnet
+  reports `noPathFound`; and the real result codes are
+  `op_too_few_offers` and `op_under_dest_min`
+- The submit-and-classify block repeats the one in `ShxPayment.send`,
+  because neither is run by a test with SHx yet; it is marked to be
+  shared after a Mainnet pass
+
+### Known Limitations
+
+- A successful conversion with SHx is not verified end to end: the real
+  SHx issuer only exists on Mainnet, so that test is marked `skip`. The
+  trustline, the bootstrap success path, a non-zero SHx balance, the
+  SHx payment, and this conversion now wait for a single pass with a
+  funded Mainnet account
+- The steps of `sendStrictSend` after the route lookup (the check of the
+  minimum, building along the route, signing, submitting) are not run by
+  a test with SHx. The same SDK calls are verified on Testnet with
+  assets of its own
+- The `outcomeUnknown` path is not tested, here or in `ShxPayment.send`
+- No strict receive, no memo, and only classic `G` destinations
+- The examples cannot run with `dart run`; they are meant to be copied
+  into a Flutter app
+
+### Status
+
+Phase 2 in progress. Identity, Testnet/Mainnet funding, SHx trustline,
+balance queries, one-call bootstrap, SHx payments, and strict send path
+payments are implemented. Not ready for production use.  
+Next: Phase 2 closing audit (`0.1.0-dev`).  
+
 ## 0.0.7-dev
 
 ### Added

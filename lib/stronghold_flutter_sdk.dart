@@ -6,8 +6,9 @@
 library;
 
 export 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart'
-    show KeyPair, Network, StellarSDK;
+    show Asset, KeyPair, Network, StellarSDK;
 export 'src/asset/shx_asset.dart';
+export 'src/asset/shx_path_payment.dart';
 export 'src/core/stronghold_exception.dart';
 export 'src/core/stronghold_network.dart';
 export 'src/escrow/escrow_client.dart';

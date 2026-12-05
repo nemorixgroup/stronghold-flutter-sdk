@@ -24,11 +24,12 @@
 //
 // | Phase | Example | Network | Demonstrates |
 // |---|---|---|---|
-// | 2 | phase2/account_onboarding_example.dart | Testnet | Generate an identity and fund it |
-// | 2 | phase2/shx_trustline_example.dart | Mainnet only | Open a SHx trustline |
-// | 2 | phase2/shx_balance_example.dart | Testnet | Read XLM and SHx balances |
-// | 2 | phase2/shx_bootstrap_example.dart | Mainnet only | Create, fund, and open a SHx trustline atomically |
-// | 2 | [`shx_payment_example.dart`](phase2/shx_payment_example.dart) | Mainnet only | Send SHx with a memo and handle each failure |
+// | 2 | account_onboarding_example.dart | Testnet | Generate an identity and fund it |
+// | 2 | shx_trustline_example.dart | Mainnet only | Open a SHx trustline |
+// | 2 | shx_balance_example.dart | Testnet | Read XLM and SHx balances |
+// | 2 | shx_bootstrap_example.dart | Mainnet only | Create, fund, and open a SHx trustline atomically |
+// | 2 | shx_payment_example.dart | Mainnet only | Send SHx with a memo and handle each failure |
+// | 2 | shx_path_payment_example.dart | Mainnet only | Convert between SHx and another asset, with a minimum to receive |
 
 //
 // ## Planned examples

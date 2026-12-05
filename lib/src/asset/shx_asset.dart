@@ -9,6 +9,8 @@ library;
 import 'dart:convert';
 
 import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
+import 'package:stronghold_flutter_sdk/src/core/payment_support.dart';
+import 'package:stronghold_flutter_sdk/src/core/stellar_amount.dart';
 import 'package:stronghold_flutter_sdk/src/core/stronghold_exception.dart';
 import 'package:stronghold_flutter_sdk/src/core/stronghold_network.dart';
 import 'package:stronghold_flutter_sdk/src/wallet/shx_account.dart';
@@ -70,6 +72,8 @@ class ShxTrustline {
 /// Only classic account addresses (starting with G) are supported as
 /// destinations. Muxed (M) and contract (C) addresses are rejected.
 ///
+/// To convert between SHx and another asset, see `ShxPathPayment`.
+///
 /// Example:
 /// ```dart
 /// final txHash = await ShxPayment.send(
@@ -88,11 +92,6 @@ class ShxPayment {
 
   /// Maximum length of a text memo, in UTF-8 bytes.
   static const int maxMemoBytes = 28;
-
-  static final RegExp _accountIdPattern = RegExp(r'^G[A-Z2-7]{55}$');
-  static final RegExp _amountPattern = RegExp(r'^(\d+)(?:\.(\d{1,7}))?$');
-  static final BigInt _stroopsPerUnit = BigInt.from(10000000);
-  static final BigInt _maxStroops = BigInt.parse('9223372036854775807');
 
   /// Builds a simple SHx payment operation. The destination account
   /// MUST already have a trustline toward the SHx issuer (see
@@ -167,7 +166,7 @@ class ShxPayment {
     }
 
     // Reject malformed input before any network call.
-    if (!_isValidAccountId(destinationAccountId)) {
+    if (!PaymentSupport.isValidAccountId(destinationAccountId)) {
       throw ShxPaymentException(
         ShxPaymentErrorCode.invalidDestination,
         '"$destinationAccountId" is not a valid Stellar account address; '
@@ -180,7 +179,7 @@ class ShxPayment {
         'The source and the destination are the same account',
       );
     }
-    if (!_isValidAmount(amount)) {
+    if (!StellarAmount.isValid(amount)) {
       throw ShxPaymentException(
         ShxPaymentErrorCode.invalidAmount,
         '"$amount" is not a valid amount: use a plain decimal with up to '
@@ -198,13 +197,11 @@ class ShxPayment {
     }
 
     // Confirm the destination exists and holds the SHx trustline.
-    final destination = await _loadDestination(sdk, destinationAccountId);
-    final hasShxTrustline = destination.balances.any(
-      (balance) =>
-          balance.assetCode == StrongholdConstants.shxAssetCode &&
-          balance.assetIssuer == StrongholdConstants.shxIssuerAccountId,
+    final destination = await PaymentSupport.loadDestination(
+      sdk,
+      destinationAccountId,
     );
-    if (!hasShxTrustline) {
+    if (!PaymentSupport.holdsAsset(destination, ShxAsset.asset)) {
       throw ShxPaymentException(
         ShxPaymentErrorCode.destinationNoTrustline,
         'The destination account $destinationAccountId has no SHx '
@@ -213,7 +210,10 @@ class ShxPayment {
     }
 
     // Load the source account's current sequence number from Horizon.
-    final sourceAccount = await _loadSource(sdk, source.accountId);
+    final sourceAccount = await PaymentSupport.loadSource(
+      sdk,
+      source.accountId,
+    );
 
     // Build the payment, with the optional text memo.
     final paymentOp = buildPaymentOperation(
@@ -270,73 +270,6 @@ class ShxPayment {
     );
   }
 
-  // ---- Private Helpers ----
-
-  static bool _isValidAccountId(String accountId) {
-    if (!_accountIdPattern.hasMatch(accountId)) {
-      return false;
-    }
-    // The pattern checks the shape; decoding also checks the checksum.
-    try {
-      KeyPair.fromAccountId(accountId);
-      return true;
-    } on Object {
-      return false;
-    }
-  }
-
-  static bool _isValidAmount(String amount) {
-    final match = _amountPattern.firstMatch(amount);
-    if (match == null) {
-      return false;
-    }
-    // Exact arithmetic in stroops: a double cannot hold 7 decimals at the
-    // top of the range.
-    final whole = BigInt.parse(match.group(1)!);
-    final fraction = BigInt.parse((match.group(2) ?? '').padRight(7, '0'));
-    final stroops = whole * _stroopsPerUnit + fraction;
-    return stroops > BigInt.zero && stroops <= _maxStroops;
-  }
-
-  static Future<AccountResponse> _loadDestination(
-    StellarSDK sdk,
-    String accountId,
-  ) async {
-    try {
-      return await sdk.accounts.account(accountId);
-    } on ErrorResponse catch (e) {
-      if (e.code == 404) {
-        throw ShxPaymentException(
-          ShxPaymentErrorCode.destinationNotFound,
-          'The destination account $accountId does not exist on this '
-          'network; it must be created and funded first',
-        );
-      }
-      throw StrongholdException(
-        'Failed to load destination account $accountId: HTTP ${e.code}',
-      );
-    } catch (e) {
-      throw StrongholdException(
-        'Failed to load destination account $accountId: $e',
-      );
-    }
-  }
-
-  static Future<AccountResponse> _loadSource(
-    StellarSDK sdk,
-    String accountId,
-  ) async {
-    try {
-      return await sdk.accounts.account(accountId);
-    } catch (e) {
-      throw StrongholdException(
-        'Failed to load source account $accountId: $e',
-      );
-    }
-  }
-
-  // TODO(nemorixgroup): add buildPathPaymentOperation wrapping
-  // PathPaymentStrictSendOperationBuilder /
-  // PathPaymentStrictReceiveOperationBuilder for cross-asset SHx
-  // conversions (relevant to the NemorixPay corridor use case).
+  // TODO(nemorixgroup): strict receive path payments (the recipient gets an
+  // exact amount) are not built yet; strict send lives in ShxPathPayment.
 }

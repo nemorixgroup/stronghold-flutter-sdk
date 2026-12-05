@@ -17,6 +17,7 @@ Examples marked "Mainnet only" use the real SHx issuer, which does not exist on 
 | 2 | [`shx_balance_example.dart`](phase2/shx_balance_example.dart) | Testnet | Read XLM and SHx balances |
 | 2 | [`shx_bootstrap_example.dart`](phase2/shx_bootstrap_example.dart) | Mainnet only | Create, fund, and open a SHx trustline in one atomic transaction |
 | 2 | [`shx_payment_example.dart`](phase2/shx_payment_example.dart) | Mainnet only | Send SHx with a memo and handle each failure |
+| 2 | [`shx_path_payment_example.dart`](phase2/shx_path_payment_example.dart) | Mainnet only | Convert between SHx and another asset, with a minimum to receive |
 
 ## Planned examples
 
@@ -24,7 +25,6 @@ Examples marked "Mainnet only" use the real SHx issuer, which does not exist on 
 |---|---|---|
 | 2 | `payment_example.dart`, send a SHx payment | ⏳ Pending |
 | 2 | `mainnet_account_creation_example.dart`, create and fund an account on Mainnet | ⏳ Pending |
-| 2 | `path_payment_example.dart`, cross-asset SHx conversion | ⏳ Pending |
 | 3 | `governance_vote_example.dart`, cast and read back a governance vote | ⏳ Pending |
 | 4 | `escrow_lock_unlock_example.dart`, lock, read, and unlock a SHx escrow | ⏳ Pending |
 | 5 | `bridge_status_tracking_example.dart`, check the status of a cross-chain SHx transfer | ⏳ Pending |

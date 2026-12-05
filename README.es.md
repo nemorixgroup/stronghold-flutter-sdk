@@ -40,7 +40,7 @@ Cada decisión de implementación detrás de este SDK, elección de librerías, 
 ```yaml
 # pubspec.yaml
 dependencies:
-  stronghold_flutter_sdk: ^0.0.7-dev
+  stronghold_flutter_sdk: ^0.0.8-dev
 ```
 
 ```bash
@@ -54,11 +54,11 @@ flutter pub get
 
 Este paquete solo funciona dentro de una app Flutter. Se apoya en `stellar_flutter_sdk`, que a su vez depende de Flutter, por lo que no se puede usar desde un programa Dart puro (una herramienta de línea de comandos o un servidor Dart). Por la misma razón, los archivos de [`example/`](example/README.md) no se pueden ejecutar con `dart run`; están pensados para copiarse a una app Flutter.
 
-Este paquete reexporta `KeyPair`, `Network` y `StellarSDK` de `stellar_flutter_sdk`. Son los tipos que se pasan a sus métodos principales, así que con un único import de `package:stronghold_flutter_sdk/stronghold_flutter_sdk.dart` alcanza para los fragmentos de más abajo. Para cualquier otra cosa de Stellar, por ejemplo armar tus propias transacciones con los builders de `ShxTrustline` o `ShxPayment`, agregá `stellar_flutter_sdk` a tu propio `pubspec.yaml` e importalo. Si otro paquete que usás define su propio `KeyPair`, ocultá o poné un prefijo a uno de los dos para evitar el choque de nombres.
+Este paquete reexporta `Asset`, `KeyPair`, `Network` y `StellarSDK` de `stellar_flutter_sdk`. Son los tipos que se pasan a sus métodos principales, así que con un único import de `package:stronghold_flutter_sdk/stronghold_flutter_sdk.dart` alcanza para los fragmentos de más abajo. Para cualquier otra cosa de Stellar, por ejemplo armar tus propias transacciones con los builders de `ShxTrustline`, `ShxPayment` o `ShxPathPayment`, agregá `stellar_flutter_sdk` a tu propio `pubspec.yaml` e importalo. Si otro paquete que usás define su propio `KeyPair` o `Asset`, ocultá o poné un prefijo a uno de los dos para evitar el choque de nombres.
 
 ## Inicio rápido
 
-Disponible hoy: onboarding de cuentas (identidad, fondeo en Testnet y Mainnet, trustline de SHx, o todo en una sola llamada), consulta de balances y pagos de SHx. Los pasos que solo funcionan en Mainnet están marcados. Los fragmentos se ejecutan dentro de una función async de tu app Flutter, por ejemplo desde el handler de un botón. Hay más ejemplos en [`example/`](example/README.md).
+Disponible hoy: onboarding de cuentas (identidad, fondeo en Testnet y Mainnet, trustline de SHx, o todo en una sola llamada), consulta de balances, pagos de SHx y conversiones entre SHx y otros assets. Los pasos que solo funcionan en Mainnet están marcados. Los fragmentos se ejecutan dentro de una función async de tu app Flutter, por ejemplo desde el handler de un botón. Hay más ejemplos en [`example/`](example/README.md).
 
 Generar una identidad y fondearla en Testnet, gratis y sin XLM real:
 
@@ -141,7 +141,30 @@ final txHash = await ShxPayment.send(
 );
 ```
 
-Path payments de SHx y votación de gobernanza son los próximos pasos del roadmap. Ver la tabla de [Roadmap](#roadmap-v100) más arriba para el estado actual.
+Para convertir entre SHx y otro asset en una sola operación (solo Mainnet), primero leé el mejor precio, que no envía nada, y después enviá un monto exacto con el mínimo que aceptás. La conversión pasa por el DEX de Stellar y los liquidity pools, así que tiene que existir una ruta entre los dos assets, y SHx tiene que estar en exactamente un lado. El mínimo es obligatorio y no tiene valor por defecto: es tu protección contra un precio peor. Sin `destinationAccountId`, el resultado llega a tu propia cuenta, que necesita una trustline de lo que recibe. Los fallos son la misma `ShxPaymentException` tipada: una ruta inexistente es `noPathFound` y un precio por debajo de tu mínimo es `priceLimitExceeded`. Igual que con un pago, `outcomeUnknown` significa que pudo haberse aplicado, así que consultá esa transacción antes de enviar de nuevo.
+
+```dart
+// usdc es un Asset para USDC y su emisor.
+final quote = await ShxPathPayment.quoteStrictSend(
+  sendAsset: usdc,
+  sendAmount: '10',
+  destinationAsset: ShxAsset.asset,
+  sdk: StellarSDK.PUBLIC,
+);
+
+final txHash = await ShxPathPayment.sendStrictSend(
+  source: myShxReadyAccount,
+  sendAsset: usdc,
+  sendAmount: '10',
+  destinationAsset: ShxAsset.asset,
+  // Acepta hasta un 1% menos que el monto cotizado.
+  destinationMin: quote.minimumDestinationAmount(slippageBasisPoints: 100),
+  sdk: StellarSDK.PUBLIC,
+  network: Network.PUBLIC,
+);
+```
+
+Los path payments donde el destinatario recibe un monto exacto, y la votación de gobernanza, son los próximos pasos del roadmap. Ver la tabla de [Roadmap](#roadmap-v100) más arriba para el estado actual.
 
 ## Redes
 
